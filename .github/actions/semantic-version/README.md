@@ -31,12 +31,12 @@ permissions:
   contents: write
 
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
     with:
       fetch-depth: 0 # required: needs full history to find the last tag
 
   - id: semver
-    uses: blehwtf/.github/.github/actions/semantic-version@main
+    uses: blehwtf/reusable-workflows/.github/actions/semantic-version@<commit-sha>
     with:
       tag-prefix: v
       version-file: package.json # or omit to auto-detect

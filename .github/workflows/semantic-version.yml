@@ -112,7 +112,7 @@ jobs:
         id: semver
         # Pinned to a commit of this repository. When the action changes,
         # update this SHA in a follow-up change.
-        uses: blehwtf/.github/.github/actions/semantic-version@844c7f0bcfa0396d81c6c1bda492c5eca17a5b20  # v0.1.0
+        uses: blehwtf/reusable-workflows/.github/actions/semantic-version@b079e9f75dc7b0a5c2bfb6c55d6dbd26e0c309ec  # main
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           initial-version: ${{ inputs.initial-version }}
