@@ -1,0 +1,40 @@
+name: Test semantic-version action
+
+on:
+  pull_request:
+    paths:
+      - '.github/actions/semantic-version/**'
+      - '.github/workflows/semantic-version.yml'
+      - '.github/workflows/test-semantic-version.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/semantic-version/**'
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run action in dry-run mode
+        id: semver
+        uses: ./.github/actions/semantic-version
+        with:
+          dry-run: 'true'
+          version-file: 'none'
+          create-release: 'false'
+
+      - name: Show computed outputs
+        run: |
+          echo "current-version: ${{ steps.semver.outputs.current-version }}"
+          echo "next-version:    ${{ steps.semver.outputs.next-version }}"
+          echo "bump:            ${{ steps.semver.outputs.bump }}"
+          echo "released:        ${{ steps.semver.outputs.released }}"
+          echo "tag:             ${{ steps.semver.outputs.tag }}"

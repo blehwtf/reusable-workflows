@@ -1,0 +1,126 @@
+name: Semantic Version
+
+# Reusable workflow. Pushes tags and creates releases with a short-lived
+# GitHub App installation token, so no PAT is needed and the caller's
+# GITHUB_TOKEN only needs read access. See the repository README for setup.
+
+on:
+  workflow_call:
+    inputs:
+      app-client-id:
+        description: 'Client ID of the org GitHub App used to push tags and create releases. Pass `vars.SEMVER_APP_CLIENT_ID`.'
+        type: string
+        required: true
+      tag-prefix:
+        description: 'Prefix used for version tags, e.g. "v" for v1.2.3.'
+        type: string
+        default: 'v'
+      initial-version:
+        description: 'Version to use for the very first release when no prior matching tag exists.'
+        type: string
+        default: '0.1.0'
+      version-file:
+        description: 'Path to a version file to bump. Empty = auto-detect, "none" = disabled.'
+        type: string
+        default: ''
+      commit-version-file:
+        description: 'Whether to commit the bumped version file back to the repository.'
+        type: boolean
+        default: true
+      commit-message:
+        description: 'Commit message for the version-bump commit. "${tag}" is replaced with the new tag.'
+        type: string
+        default: 'chore(release): ${tag} [skip ci]'
+      create-tag:
+        description: 'Whether to create the git tag for the new version.'
+        type: boolean
+        default: true
+      push:
+        description: 'Whether to push the tag (and version-file commit, if any) to origin.'
+        type: boolean
+        default: true
+      create-release:
+        description: 'Whether to create a GitHub Release for the new tag.'
+        type: boolean
+        default: true
+      dry-run:
+        description: 'Only compute the next version and changelog; make no commits, tags, pushes, or releases.'
+        type: boolean
+        default: false
+      runs-on:
+        description: 'Runner label for the version job.'
+        type: string
+        default: 'ubuntu-latest'
+    secrets:
+      app-private-key:
+        description: 'Private key of the org GitHub App. Pass `secrets.SEMVER_APP_PRIVATE_KEY`.'
+        required: true
+    outputs:
+      current-version:
+        description: 'Version of the most recent matching tag (0.0.0 if none).'
+        value: ${{ jobs.version.outputs.current-version }}
+      next-version:
+        description: 'Computed next version, without the tag prefix.'
+        value: ${{ jobs.version.outputs.next-version }}
+      tag:
+        description: 'Full next tag (with prefix), e.g. v1.2.3.'
+        value: ${{ jobs.version.outputs.tag }}
+      bump:
+        description: 'Bump level applied: major, minor, patch, initial, or none.'
+        value: ${{ jobs.version.outputs.bump }}
+      released:
+        description: '"true" if a new version was computed (and, unless dry-run, tagged/released).'
+        value: ${{ jobs.version.outputs.released }}
+      changelog:
+        description: 'Generated Markdown changelog for the commits since the last tag.'
+        value: ${{ jobs.version.outputs.changelog }}
+
+# Writes go through the App token, so GITHUB_TOKEN only needs to read.
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: read
+    outputs:
+      current-version: ${{ steps.semver.outputs.current-version }}
+      next-version: ${{ steps.semver.outputs.next-version }}
+      tag: ${{ steps.semver.outputs.tag }}
+      bump: ${{ steps.semver.outputs.bump }}
+      released: ${{ steps.semver.outputs.released }}
+      changelog: ${{ steps.semver.outputs.changelog }}
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          # Scoped to the calling repository only (the default), with just
+          # the permission needed to push tags/commits and create releases.
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # full history to find the last tag
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Compute and apply semantic version
+        id: semver
+        # Pinned to a commit of this repository. When the action changes,
+        # update this SHA in a follow-up change.
+        uses: blehwtf/.github/.github/actions/semantic-version@844c7f0bcfa0396d81c6c1bda492c5eca17a5b20  # v0.1.0
+        with:
+          tag-prefix: ${{ inputs.tag-prefix }}
+          initial-version: ${{ inputs.initial-version }}
+          version-file: ${{ inputs.version-file }}
+          commit-version-file: ${{ inputs.commit-version-file }}
+          commit-message: ${{ inputs.commit-message }}
+          create-tag: ${{ inputs.create-tag }}
+          push: ${{ inputs.push }}
+          create-release: ${{ inputs.create-release }}
+          dry-run: ${{ inputs.dry-run }}
+          github-token: ${{ steps.app-token.outputs.token }}

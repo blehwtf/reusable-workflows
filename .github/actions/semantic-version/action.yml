@@ -1,0 +1,183 @@
+name: 'Semantic Version'
+description: >-
+  Computes the next semantic version from Conventional Commits since the last
+  tag, then (optionally) bumps a version file, tags, pushes, and creates a
+  GitHub Release.
+author: 'blehwtf'
+
+inputs:
+  tag-prefix:
+    description: 'Prefix used for version tags, e.g. "v" for v1.2.3.'
+    required: false
+    default: 'v'
+  initial-version:
+    description: 'Version to use for the very first release when no prior matching tag exists.'
+    required: false
+    default: '0.1.0'
+  version-file:
+    description: >-
+      Path to a version file to bump (package.json, Cargo.toml, pyproject.toml,
+      or a plain VERSION file). Leave empty to auto-detect one of those in the
+      repository root, or set to "none" to disable version-file bumping.
+    required: false
+    default: ''
+  commit-version-file:
+    description: 'Whether to commit the bumped version file back to the repository.'
+    required: false
+    default: 'true'
+  commit-message:
+    description: 'Commit message for the version-bump commit. "${tag}" is replaced with the new tag.'
+    required: false
+    default: 'chore(release): ${tag} [skip ci]'
+  create-tag:
+    description: 'Whether to create the git tag for the new version.'
+    required: false
+    default: 'true'
+  push:
+    description: 'Whether to push the tag (and version-file commit, if any) to origin.'
+    required: false
+    default: 'true'
+  create-release:
+    description: 'Whether to create a GitHub Release for the new tag.'
+    required: false
+    default: 'true'
+  dry-run:
+    description: 'Only compute the next version and changelog; make no commits, tags, pushes, or releases.'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'Token used to push commits/tags and create the GitHub Release.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  current-version:
+    description: 'Version of the most recent matching tag (0.0.0 if none).'
+    value: ${{ steps.compute.outputs.current-version }}
+  next-version:
+    description: 'Computed next version, without the tag prefix.'
+    value: ${{ steps.compute.outputs.next-version }}
+  tag:
+    description: 'Full next tag (with prefix), e.g. v1.2.3.'
+    value: ${{ steps.compute.outputs.tag }}
+  bump:
+    description: 'Bump level applied: major, minor, patch, initial, or none.'
+    value: ${{ steps.compute.outputs.bump }}
+  released:
+    description: '"true" if a new version was computed (and, unless dry-run, tagged/released).'
+    value: ${{ steps.compute.outputs.released }}
+  changelog:
+    description: 'Generated Markdown changelog for the commits since the last tag.'
+    value: ${{ steps.compute.outputs.changelog }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Compute next version
+      id: compute
+      shell: bash
+      env:
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        INITIAL_VERSION: ${{ inputs.initial-version }}
+      run: bash "${{ github.action_path }}/scripts/compute-version.sh"
+
+    - name: Resolve version file
+      id: resolve-file
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true'
+      shell: bash
+      env:
+        VERSION_FILE_INPUT: ${{ inputs.version-file }}
+      run: |
+        file="$VERSION_FILE_INPUT"
+        if [[ "$file" == "none" ]]; then
+          echo "path=" >>"$GITHUB_OUTPUT"
+          echo "format=none" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [[ -z "$file" ]]; then
+          for candidate in package.json Cargo.toml pyproject.toml VERSION; do
+            if [[ -f "$candidate" ]]; then
+              file="$candidate"
+              break
+            fi
+          done
+        fi
+        if [[ -z "$file" || ! -f "$file" ]]; then
+          echo "path=" >>"$GITHUB_OUTPUT"
+          echo "format=none" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        case "$file" in
+          package.json) format=json ;;
+          Cargo.toml | pyproject.toml) format=toml ;;
+          *) format=plain ;;
+        esac
+        echo "path=${file}" >>"$GITHUB_OUTPUT"
+        echo "format=${format}" >>"$GITHUB_OUTPUT"
+
+    - name: Bump version file
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true' && steps.resolve-file.outputs.format != 'none'
+      shell: bash
+      env:
+        FILE_PATH: ${{ steps.resolve-file.outputs.path }}
+        NEXT_VERSION: ${{ steps.compute.outputs.next-version }}
+        FORMAT: ${{ steps.resolve-file.outputs.format }}
+      run: bash "${{ github.action_path }}/scripts/bump-version-file.sh" "$FILE_PATH" "$NEXT_VERSION" "$FORMAT"
+
+    - name: Commit version file
+      id: commit-file
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true' && steps.resolve-file.outputs.format != 'none' && inputs.commit-version-file == 'true'
+      shell: bash
+      env:
+        FILE_PATH: ${{ steps.resolve-file.outputs.path }}
+        COMMIT_MESSAGE_TEMPLATE: ${{ inputs.commit-message }}
+        TAG: ${{ steps.compute.outputs.tag }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add "$FILE_PATH"
+        if git diff --cached --quiet; then
+          echo "committed=false" >>"$GITHUB_OUTPUT"
+        else
+          message="${COMMIT_MESSAGE_TEMPLATE//\$\{tag\}/$TAG}"
+          git commit -m "$message"
+          echo "committed=true" >>"$GITHUB_OUTPUT"
+        fi
+
+    - name: Create tag
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true' && inputs.create-tag == 'true'
+      shell: bash
+      env:
+        TAG: ${{ steps.compute.outputs.tag }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git tag -a "$TAG" -m "$TAG"
+
+    - name: Push changes
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true' && inputs.push == 'true'
+      shell: bash
+      env:
+        COMMITTED: ${{ steps.commit-file.outputs.committed }}
+        CREATE_TAG: ${{ inputs.create-tag }}
+        TAG: ${{ steps.compute.outputs.tag }}
+      run: |
+        if [[ "$COMMITTED" == "true" ]]; then
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+        fi
+        if [[ "$CREATE_TAG" == "true" ]]; then
+          git push origin "$TAG"
+        fi
+
+    - name: Create GitHub Release
+      if: steps.compute.outputs.released == 'true' && inputs.dry-run != 'true' && inputs.create-release == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ steps.compute.outputs.tag }}
+        CHANGELOG: ${{ steps.compute.outputs.changelog }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        notes_file="$(mktemp)"
+        printf '%s\n' "$CHANGELOG" >"$notes_file"
+        gh release create "$TAG" --title "$TAG" --notes-file "$notes_file"
